@@ -35,13 +35,17 @@ export default function CartItem({ item, isInvalid = false }: CartItemProps) {
 
       {/* Image */}
       <div className="w-16 h-16 rounded-lg overflow-hidden bg-white flex-shrink-0 relative">
-        <Image
-          src={item.imageUrl}
-          alt={item.name}
-          fill
-          className="object-cover"
-          sizes="64px"
-        />
+        {item.imageUrl ? (
+          <Image
+            src={item.imageUrl}
+            alt={item.name}
+            fill
+            className="object-cover"
+            sizes="64px"
+          />
+        ) : (
+          <div className="w-full h-full skeleton" />
+        )}
       </div>
 
       {/* Info */}

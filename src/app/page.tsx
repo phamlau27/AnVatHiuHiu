@@ -1,13 +1,12 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { motion } from "framer-motion";
 import ProductCard from "@/components/product/ProductCard";
 import CategoryBar from "@/components/product/CategoryBar";
 import { ProductCardSkeleton } from "@/components/ui/Skeleton";
 import {
-  fetchProductsPage,
-  prefetchProductsPage,
+  streamProductsPage,
   prefetchAllProductsForSearch,
   subscribeToHiddenProductIds,
   invalidateProductCache,
@@ -37,6 +36,11 @@ export default function HomePage() {
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(false);
+  const [nextOffset, setNextOffset] = useState(0);
+  const activeCategoryRef = useRef<string | undefined>(activeCategory);
+  useEffect(() => {
+    activeCategoryRef.current = activeCategory;
+  }, [activeCategory]);
 
   // Realtime sync for hidden/unhidden products without re-downloading full catalog
   useEffect(() => {
@@ -44,21 +48,25 @@ export default function HomePage() {
       setHiddenIds(nextHiddenIds);
       if (unhiddenIds.length > 0) {
         invalidateProductCache();
-        fetchProductsPage({
-          category: activeCategory,
-          offset: 0,
-          limit: Math.max(products.length, PAGE_SIZE),
-          fresh: true,
-        })
-          .then((res) => {
-            setProducts(res.products);
-            setHasMore(res.hasMore);
-          })
-          .catch(() => {});
+        const cat = activeCategoryRef.current;
+        const freshList: Product[] = [];
+        streamProductsPage(
+          { category: cat, offset: 0, limit: PAGE_SIZE, fresh: true },
+          {
+            onProduct: (p) => {
+              freshList.push(p);
+            },
+            onDone: (meta) => {
+              setProducts(freshList);
+              setHasMore(meta.hasMore);
+              setNextOffset(meta.nextOffset);
+            },
+          }
+        );
       }
     });
     return () => unsub();
-  }, [activeCategory, products.length]);
+  }, []);
 
   const visibleProducts = useMemo(
     () => products.filter((p) => !hiddenIds.has(p.id)),
@@ -66,69 +74,65 @@ export default function HomePage() {
   );
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
 
-    fetchProductsPage({ category: activeCategory, offset: 0, limit: PAGE_SIZE })
-      .then((res) => {
-        if (cancelled) return;
-        setProducts(res.products);
-        setHasMore(res.hasMore);
-
-        // Background prefetch next page and search index for instant interactions
-        if (res.hasMore) {
-          prefetchProductsPage({
-            category: activeCategory,
-            offset: res.products.length,
-            limit: PAGE_SIZE,
+    streamProductsPage(
+      { category: activeCategory, offset: 0, limit: PAGE_SIZE, signal: controller.signal },
+      {
+        onProduct: (product) => {
+          setProducts((prev) => {
+            if (prev.some((p) => p.id === product.id)) return prev;
+            return [...prev, product];
           });
-        }
-        prefetchAllProductsForSearch();
-      })
-      .catch((err) => {
-        if (!cancelled) console.error("Error loading products:", err);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+        },
+        onDone: (meta) => {
+          setHasMore(meta.hasMore);
+          setNextOffset(meta.nextOffset);
+          setLoading(false);
+          prefetchAllProductsForSearch();
+        },
+        onError: (err) => {
+          console.error("Error streaming products:", err);
+          setLoading(false);
+        },
+      }
+    );
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [activeCategory]);
 
   const loadMore = async () => {
     if (!hasMore || loadingMore) return;
     setLoadingMore(true);
-    try {
-      const nextOffset = products.length;
-      const res = await fetchProductsPage({
-        category: activeCategory,
-        offset: nextOffset,
-        limit: PAGE_SIZE,
-      });
-      setProducts((prev) => {
-        const existingIds = new Set(prev.map((p) => p.id));
-        const uniqueNext = res.products.filter((p) => !existingIds.has(p.id));
-        return [...prev, ...uniqueNext];
-      });
-      setHasMore(res.hasMore);
-
-      if (res.hasMore) {
-        prefetchProductsPage({
-          category: activeCategory,
-          offset: nextOffset + res.products.length,
-          limit: PAGE_SIZE,
-        });
+    await streamProductsPage(
+      { category: activeCategory, offset: nextOffset, limit: PAGE_SIZE },
+      {
+        onProduct: (product) => {
+          setProducts((prev) => {
+            if (prev.some((p) => p.id === product.id)) return prev;
+            return [...prev, product];
+          });
+        },
+        onDone: (meta) => {
+          setHasMore(meta.hasMore);
+          setNextOffset(meta.nextOffset);
+          setLoadingMore(false);
+        },
+        onError: (err) => {
+          console.error("Error loading more products:", err);
+          setLoadingMore(false);
+        },
       }
-    } catch (err) {
-      console.error("Error loading more products:", err);
-    } finally {
-      setLoadingMore(false);
-    }
+    );
   };
 
   const handleCategoryChange = (cat?: string) => {
     if (cat === activeCategory) return;
+    setProducts([]);
+    setNextOffset(0);
+    setHasMore(false);
     setLoading(true);
     setActiveCategory(cat);
   };
@@ -249,13 +253,13 @@ export default function HomePage() {
             </h3>
           </div>
 
-          {loading ? (
+          {loading && visibleProducts.length === 0 ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 md:gap-4">
               {Array.from({ length: 8 }).map((_, i) => (
                 <ProductCardSkeleton key={i} />
               ))}
             </div>
-          ) : visibleProducts.length === 0 ? (
+          ) : !loading && visibleProducts.length === 0 ? (
             <div className="text-center py-16 text-text-secondary">
               <span className="text-4xl block mb-3">🔍</span>
               <p>Không có sản phẩm trong danh mục này</p>
@@ -266,6 +270,10 @@ export default function HomePage() {
                 {visibleProducts.map((product, i) => (
                   <ProductCard key={product.id} product={product} index={i} />
                 ))}
+                {(loading || loadingMore) &&
+                  Array.from({ length: 4 }).map((_, i) => (
+                    <ProductCardSkeleton key={`sk-${i}`} />
+                  ))}
               </div>
 
               {hasMore && (

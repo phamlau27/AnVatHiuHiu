@@ -44,6 +44,15 @@ const fastPageInFlight = new Map<string, Promise<FastPageResult>>();
 let fastAllCache: { data: Product[]; timestamp: number } | null = null;
 let fastAllInFlight: Promise<Product[]> | null = null;
 
+interface StreamCacheEntry {
+  products: Product[];
+  hasMore: boolean;
+  nextOffset: number;
+  timestamp: number;
+}
+const streamPageCache = new Map<string, StreamCacheEntry>();
+const productImageCache = new Map<string, string>();
+
 export function invalidateProductCache() {
   pageCache.clear();
   allProductsCache = null;
@@ -51,6 +60,158 @@ export function invalidateProductCache() {
   fastPageInFlight.clear();
   fastAllCache = null;
   fastAllInFlight = null;
+  streamPageCache.clear();
+}
+
+export async function streamProductsPage(
+  options: {
+    category?: string;
+    offset?: number;
+    limit?: number;
+    fresh?: boolean;
+    signal?: AbortSignal;
+  },
+  callbacks: {
+    onProduct: (product: Product) => void;
+    onDone: (meta: { hasMore: boolean; nextOffset: number }) => void;
+    onError?: (err: unknown) => void;
+  }
+) {
+  const offset = options.offset ?? 0;
+  const pageLimit = options.limit ?? 12;
+  const key = `${options.category || "__all__"}:${offset}:${pageLimit}`;
+
+  if (!options.fresh) {
+    const cached = streamPageCache.get(key);
+    if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+      for (const p of cached.products) {
+        if (options.signal?.aborted) return;
+        callbacks.onProduct(p);
+      }
+      if (!options.signal?.aborted) {
+        callbacks.onDone({ hasMore: cached.hasMore, nextOffset: cached.nextOffset });
+      }
+      return;
+    }
+  }
+
+  const params = new URLSearchParams({
+    offset: String(offset),
+    limit: String(pageLimit),
+  });
+  if (options.category) params.set("category", options.category);
+
+  const collected: Product[] = [];
+  let hasMore = false;
+  let nextOffset = offset;
+
+  try {
+    const res = await fetch(`/api/products/stream?${params.toString()}`, {
+      cache: "no-store",
+      signal: options.signal,
+    });
+    if (!res.ok || !res.body) {
+      throw new Error(`Stream HTTP ${res.status}`);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (options.signal?.aborted) return;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        const msg = JSON.parse(trimmed) as
+          | { type: "product"; product: Product }
+          | { type: "meta"; hasMore: boolean; nextOffset: number }
+          | { type: "error"; message: string };
+
+        if (msg.type === "product") {
+          collected.push(msg.product);
+          if (msg.product.imageUrl) {
+            productImageCache.set(msg.product.id, msg.product.imageUrl);
+          }
+          callbacks.onProduct(msg.product);
+        } else if (msg.type === "meta") {
+          hasMore = msg.hasMore;
+          nextOffset = msg.nextOffset;
+        }
+      }
+    }
+
+    if (buffer.trim()) {
+      const msg = JSON.parse(buffer.trim()) as
+        | { type: "product"; product: Product }
+        | { type: "meta"; hasMore: boolean; nextOffset: number };
+      if (msg.type === "product") {
+        collected.push(msg.product);
+        if (msg.product.imageUrl) {
+          productImageCache.set(msg.product.id, msg.product.imageUrl);
+        }
+        callbacks.onProduct(msg.product);
+      } else if (msg.type === "meta") {
+        hasMore = msg.hasMore;
+        nextOffset = msg.nextOffset;
+      }
+    }
+
+    streamPageCache.set(key, {
+      products: collected,
+      hasMore,
+      nextOffset,
+      timestamp: Date.now(),
+    });
+    callbacks.onDone({ hasMore, nextOffset });
+  } catch (err) {
+    if (options.signal?.aborted) return;
+    callbacks.onError?.(err);
+  }
+}
+
+export async function fetchProductImagesMap(
+  ids: string[]
+): Promise<Record<string, string>> {
+  const result: Record<string, string> = {};
+  const missing: string[] = [];
+
+  for (const id of ids) {
+    const cached = productImageCache.get(id);
+    if (cached) {
+      result[id] = cached;
+    } else {
+      missing.push(id);
+    }
+  }
+
+  if (missing.length === 0) return result;
+
+  try {
+    const res = await fetch("/api/products/images", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: missing }),
+    });
+    if (!res.ok) return result;
+    const data = (await res.json()) as { images?: Record<string, string> };
+    if (data.images) {
+      for (const [id, img] of Object.entries(data.images)) {
+        productImageCache.set(id, img);
+        result[id] = img;
+      }
+    }
+  } catch {
+    // Ignore image fetch failure
+  }
+  return result;
 }
 
 export async function fetchProductsPage(options: {

@@ -1,65 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+  type FirestoreDoc,
+  type LightweightProduct,
+  parseFirestoreDoc,
+} from "@/lib/firestoreRest";
 
-interface FirestoreValue {
-  stringValue?: string;
-  integerValue?: string;
-  doubleValue?: number;
-  booleanValue?: boolean;
-  timestampValue?: string;
-  arrayValue?: { values?: FirestoreValue[] };
-}
+const SERVER_CACHE_TTL_MS = 10 * 1000;
+let cachedMetaProducts: LightweightProduct[] | null = null;
+let metaCacheTimestamp = 0;
 
-interface FirestoreDoc {
-  name: string;
-  fields?: Record<string, FirestoreValue>;
-  createTime?: string;
-}
-
-interface LightweightProduct {
-  id: string;
-  name: string;
-  price: number;
-  promoPrice?: number;
-  imageUrl: string;
-  category: string;
-  isPromotion: boolean;
-  hidden: boolean;
-  soldCount: number;
-  description?: string;
-  hasDescriptionImages: boolean;
-  createdAt: number;
-}
-
-const SERVER_CACHE_TTL_MS = 10 * 1000; // 10 seconds fallback across serverless instances
-let cachedProducts: LightweightProduct[] | null = null;
-let cacheTimestamp = 0;
-
-function readString(field?: FirestoreValue): string {
-  return field?.stringValue ?? "";
-}
-
-function readNumber(field?: FirestoreValue): number {
-  if (!field) return 0;
-  if (field.integerValue !== undefined) return Number(field.integerValue);
-  if (field.doubleValue !== undefined) return Number(field.doubleValue);
-  return 0;
-}
-
-function readBoolean(field?: FirestoreValue): boolean {
-  return Boolean(field?.booleanValue);
-}
-
-function readTimestampMs(field?: FirestoreValue, fallback?: string): number {
-  const iso = field?.timestampValue || fallback;
-  if (!iso) return 0;
-  const ms = Date.parse(iso);
-  return Number.isNaN(ms) ? 0 : ms;
-}
-
-async function getLightweightProducts(forceFresh = false): Promise<LightweightProduct[]> {
+async function getMetaProducts(forceFresh = false): Promise<LightweightProduct[]> {
   const now = Date.now();
-  if (!forceFresh && cachedProducts && cachedProducts.length > 0 && now - cacheTimestamp < SERVER_CACHE_TTL_MS) {
-    return cachedProducts;
+  if (!forceFresh && cachedMetaProducts && cachedMetaProducts.length > 0 && now - metaCacheTimestamp < SERVER_CACHE_TTL_MS) {
+    return cachedMetaProducts;
   }
 
   const projectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
@@ -67,11 +20,11 @@ async function getLightweightProducts(forceFresh = false): Promise<LightweightPr
     throw new Error("Missing NEXT_PUBLIC_FIREBASE_PROJECT_ID");
   }
 
+  // Metadata only (excludes imageUrl and descriptionImages) so all ~200 products load in < 0.4s
   const fieldPaths = [
     "name",
     "price",
     "promoPrice",
-    "imageUrl",
     "category",
     "isPromotion",
     "hidden",
@@ -84,7 +37,7 @@ async function getLightweightProducts(forceFresh = false): Promise<LightweightPr
   let pageToken: string | undefined;
 
   do {
-    const params = new URLSearchParams({ pageSize: "100" });
+    const params = new URLSearchParams({ pageSize: "200" });
     for (const fp of fieldPaths) {
       params.append("mask.fieldPaths", fp);
     }
@@ -103,27 +56,8 @@ async function getLightweightProducts(forceFresh = false): Promise<LightweightPr
       nextPageToken?: string;
     };
 
-    const docs = json.documents ?? [];
-    for (const doc of docs) {
-      const id = doc.name.split("/").pop() || "";
-      const f = doc.fields ?? {};
-      const promoPriceVal = readNumber(f.promoPrice);
-      const description = readString(f.description);
-
-      allItems.push({
-        id,
-        name: readString(f.name),
-        price: readNumber(f.price),
-        promoPrice: promoPriceVal > 0 ? promoPriceVal : undefined,
-        imageUrl: readString(f.imageUrl),
-        category: readString(f.category),
-        isPromotion: readBoolean(f.isPromotion),
-        hidden: readBoolean(f.hidden),
-        soldCount: readNumber(f.soldCount),
-        description,
-        hasDescriptionImages: Boolean(description),
-        createdAt: readTimestampMs(f.createdAt, doc.createTime),
-      });
+    for (const doc of json.documents ?? []) {
+      allItems.push(parseFirestoreDoc(doc));
     }
 
     pageToken = json.nextPageToken;
@@ -132,8 +66,8 @@ async function getLightweightProducts(forceFresh = false): Promise<LightweightPr
   allItems.sort((a, b) => b.createdAt - a.createdAt);
 
   if (allItems.length > 0) {
-    cachedProducts = allItems;
-    cacheTimestamp = now;
+    cachedMetaProducts = allItems;
+    metaCacheTimestamp = now;
   }
 
   return allItems;
@@ -148,7 +82,7 @@ export async function GET(req: NextRequest) {
     const offset = Math.max(0, parseInt(searchParams.get("offset") || "0", 10) || 0);
     const limitParam = Math.min(50, Math.max(1, parseInt(searchParams.get("limit") || "12", 10) || 12));
 
-    let items = (await getLightweightProducts(fresh)).filter((p) => !p.hidden);
+    let items = (await getMetaProducts(fresh)).filter((p) => !p.hidden);
     if (category) {
       items = items.filter((p) => p.category === category);
     }
@@ -175,7 +109,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST() {
-  cachedProducts = null;
-  cacheTimestamp = 0;
+  cachedMetaProducts = null;
+  metaCacheTimestamp = 0;
   return NextResponse.json({ ok: true });
 }

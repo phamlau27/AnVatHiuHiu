@@ -75,15 +75,19 @@ const ProductCard = memo(function ProductCard({ product, index = 0 }: ProductCar
 
         {/* Product Image */}
         <div className="aspect-square bg-surface overflow-hidden relative shrink-0">
-          <Image
-            src={product.imageUrl}
-            alt={product.name}
-            fill
-            unoptimized
-            className="object-cover group-hover:scale-105 transition-transform duration-500 ease-out"
-            sizes="(max-width: 640px) 50vw, (max-width: 768px) 33vw, 25vw"
-            priority={index < 4}
-          />
+          {product.imageUrl ? (
+            <Image
+              src={product.imageUrl}
+              alt={product.name}
+              fill
+              unoptimized
+              className="object-cover group-hover:scale-105 transition-transform duration-500 ease-out"
+              sizes="(max-width: 640px) 50vw, (max-width: 768px) 33vw, 25vw"
+              priority={index < 4}
+            />
+          ) : (
+            <div className="w-full h-full skeleton" />
+          )}
         </div>
 
         {/* Product Info */}

@@ -6,6 +6,7 @@ import ProductGrid from "@/components/product/ProductGrid";
 import SearchBar from "@/components/product/SearchBar";
 import {
   fetchAllProductsCached,
+  fetchProductImagesMap,
   subscribeToHiddenProductIds,
   invalidateProductCache,
 } from "@/lib/firestore";
@@ -32,6 +33,7 @@ function SearchContent() {
   const initialSort = (searchParams.get("sort") as SortValue) || "default";
 
   const [allProducts, setAllProducts] = useState<Product[]>([]);
+  const [imageMap, setImageMap] = useState<Record<string, string>>({});
   const [hiddenIds, setHiddenIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
@@ -107,10 +109,32 @@ function SearchContent() {
   }, [visibleAllProducts, searchQuery, sortBy]);
 
   const visibleProducts = useMemo(
-    () => filteredProducts.slice(0, visibleCount),
-    [filteredProducts, visibleCount]
+    () =>
+      filteredProducts.slice(0, visibleCount).map((p) => ({
+        ...p,
+        imageUrl: p.imageUrl || imageMap[p.id] || "",
+      })),
+    [filteredProducts, visibleCount, imageMap]
   );
   const hasMore = visibleCount < filteredProducts.length;
+
+  // Lazy-load thumbnails only for the products currently visible on screen
+  useEffect(() => {
+    const missingIds = visibleProducts
+      .filter((p) => !p.imageUrl)
+      .map((p) => p.id);
+    if (missingIds.length === 0) return;
+
+    let cancelled = false;
+    fetchProductImagesMap(missingIds).then((fetched) => {
+      if (!cancelled && Object.keys(fetched).length > 0) {
+        setImageMap((prev) => ({ ...prev, ...fetched }));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [visibleProducts]);
 
   return (
     <div className="min-h-screen bg-background">
