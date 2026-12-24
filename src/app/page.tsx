@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { motion } from "framer-motion";
 import ProductCard from "@/components/product/ProductCard";
 import CategoryBar from "@/components/product/CategoryBar";
@@ -9,6 +9,8 @@ import {
   fetchProductsPage,
   prefetchProductsPage,
   prefetchAllProductsForSearch,
+  subscribeToHiddenProductIds,
+  invalidateProductCache,
 } from "@/lib/firestore";
 import { CATEGORIES } from "@/types";
 import type { Product } from "@/types";
@@ -31,9 +33,37 @@ const FIREWORK_SNACKS = [
 export default function HomePage() {
   const [activeCategory, setActiveCategory] = useState<string | undefined>();
   const [products, setProducts] = useState<Product[]>([]);
+  const [hiddenIds, setHiddenIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(false);
+
+  // Realtime sync for hidden/unhidden products without re-downloading full catalog
+  useEffect(() => {
+    const unsub = subscribeToHiddenProductIds((nextHiddenIds, unhiddenIds) => {
+      setHiddenIds(nextHiddenIds);
+      if (unhiddenIds.length > 0) {
+        invalidateProductCache();
+        fetchProductsPage({
+          category: activeCategory,
+          offset: 0,
+          limit: Math.max(products.length, PAGE_SIZE),
+          fresh: true,
+        })
+          .then((res) => {
+            setProducts(res.products);
+            setHasMore(res.hasMore);
+          })
+          .catch(() => {});
+      }
+    });
+    return () => unsub();
+  }, [activeCategory, products.length]);
+
+  const visibleProducts = useMemo(
+    () => products.filter((p) => !hiddenIds.has(p.id)),
+    [products, hiddenIds]
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -213,7 +243,7 @@ export default function HomePage() {
               {categoryName ? `${CATEGORIES.find(c => c.slug === activeCategory)?.icon} ${categoryName}` : "🛒 Tất cả sản phẩm"}
               {!loading && (
                 <span className="text-sm font-normal text-text-secondary ml-2">
-                  ({products.length}{hasMore ? "+" : ""})
+                  ({visibleProducts.length}{hasMore ? "+" : ""})
                 </span>
               )}
             </h3>
@@ -225,7 +255,7 @@ export default function HomePage() {
                 <ProductCardSkeleton key={i} />
               ))}
             </div>
-          ) : products.length === 0 ? (
+          ) : visibleProducts.length === 0 ? (
             <div className="text-center py-16 text-text-secondary">
               <span className="text-4xl block mb-3">🔍</span>
               <p>Không có sản phẩm trong danh mục này</p>
@@ -233,7 +263,7 @@ export default function HomePage() {
           ) : (
             <>
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 md:gap-4">
-                {products.map((product, i) => (
+                {visibleProducts.map((product, i) => (
                   <ProductCard key={product.id} product={product} index={i} />
                 ))}
               </div>

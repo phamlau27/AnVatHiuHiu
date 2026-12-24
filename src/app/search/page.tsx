@@ -4,7 +4,11 @@ import { useState, useMemo, useCallback, Suspense, useEffect } from "react";
 import { useSearchParams } from "next/navigation";
 import ProductGrid from "@/components/product/ProductGrid";
 import SearchBar from "@/components/product/SearchBar";
-import { fetchAllProductsCached } from "@/lib/firestore";
+import {
+  fetchAllProductsCached,
+  subscribeToHiddenProductIds,
+  invalidateProductCache,
+} from "@/lib/firestore";
 import { SORT_OPTIONS } from "@/types";
 import type { Product, SortValue } from "@/types";
 
@@ -28,6 +32,7 @@ function SearchContent() {
   const initialSort = (searchParams.get("sort") as SortValue) || "default";
 
   const [allProducts, setAllProducts] = useState<Product[]>([]);
+  const [hiddenIds, setHiddenIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState<SortValue>(initialSort);
@@ -50,13 +55,31 @@ function SearchContent() {
     };
   }, []);
 
+  useEffect(() => {
+    const unsub = subscribeToHiddenProductIds((nextHiddenIds, unhiddenIds) => {
+      setHiddenIds(nextHiddenIds);
+      if (unhiddenIds.length > 0) {
+        invalidateProductCache();
+        fetchAllProductsCached(true)
+          .then((data) => setAllProducts(data))
+          .catch(() => {});
+      }
+    });
+    return () => unsub();
+  }, []);
+
   const handleSearch = useCallback((query: string) => {
     setSearchQuery(query);
     setVisibleCount(PAGE_SIZE);
   }, []);
 
+  const visibleAllProducts = useMemo(
+    () => allProducts.filter((p) => !hiddenIds.has(p.id)),
+    [allProducts, hiddenIds]
+  );
+
   const filteredProducts = useMemo(() => {
-    let results = [...allProducts];
+    let results = [...visibleAllProducts];
 
     // Search filter
     if (searchQuery.trim()) {
@@ -81,7 +104,7 @@ function SearchContent() {
     }
 
     return results;
-  }, [allProducts, searchQuery, sortBy]);
+  }, [visibleAllProducts, searchQuery, sortBy]);
 
   const visibleProducts = useMemo(
     () => filteredProducts.slice(0, visibleCount),
@@ -94,7 +117,7 @@ function SearchContent() {
       <div className="max-w-5xl mx-auto px-4 py-4 space-y-4">
         {/* Search Bar - immediately interactive */}
         <SearchBar
-          products={allProducts}
+          products={visibleAllProducts}
           onSearch={handleSearch}
           autoFocus
         />

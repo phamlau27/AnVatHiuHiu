@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import { useCartStore } from "@/stores/cartStore";
 import { useOrderHistoryStore } from "@/stores/orderHistoryStore";
-import { createOrder } from "@/lib/firestore";
+import { createOrder, getProductsByIds } from "@/lib/firestore";
 import { showToast } from "@/components/ui/Toast";
 import { formatPrice } from "@/data/mockProducts";
 
@@ -36,6 +36,21 @@ export default function CheckoutForm() {
 
     setLoading(true);
     try {
+      // Verify all selected products still exist and are not hidden
+      const latestProducts = await getProductsByIds(items.map((i) => i.productId));
+      const availableMap = new Map(
+        latestProducts.filter((p) => !p.hidden).map((p) => [p.id, p])
+      );
+      const unavailable = items.filter((item) => !availableMap.has(item.productId));
+      if (unavailable.length > 0) {
+        showToast(
+          `Sản phẩm "${unavailable[0].name}" hiện tạm ngưng bán. Vui lòng kiểm tra lại giỏ hàng!`,
+          "error"
+        );
+        setLoading(false);
+        return;
+      }
+
       const id = await createOrder({
         customerName: name.trim(),
         phone: phone.trim(),

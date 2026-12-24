@@ -34,11 +34,13 @@ export default function CartDrawer() {
     const key = productIds.join(",");
 
     const unsub = subscribeToProductsByIds(productIds, (validProducts) => {
-      const validIds = new Set(validProducts.map((p) => p.id));
+      // Hidden products are treated as unavailable for ordering
+      const availableProducts = validProducts.filter((p) => !p.hidden);
+      const validIds = new Set(availableProducts.map((p) => p.id));
       const invalidIds = productIds.filter((id) => !validIds.has(id));
 
       // Update local store with fresh data (price, name, etc.)
-      useCartStore.getState().syncItems(validProducts);
+      useCartStore.getState().syncItems(availableProducts);
 
       setInvalidProductIds(invalidIds);
       setValidatedKey(key);

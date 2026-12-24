@@ -21,6 +21,7 @@ export default function ProductEditPage({ params }: { params: Promise<{ id: stri
   const [descriptionImages, setDescriptionImages] = useState<string[]>([]);
   const [descImageFiles, setDescImageFiles] = useState<File[]>([]);
   const [isPromotion, setIsPromotion] = useState(false);
+  const [hidden, setHidden] = useState(false);
   const [imageUrl, setImageUrl] = useState("");
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [loading, setLoading] = useState(false);
@@ -38,6 +39,7 @@ export default function ProductEditPage({ params }: { params: Promise<{ id: stri
           setDescription(product.description || "");
           setDescriptionImages(product.descriptionImages || []);
           setIsPromotion(product.isPromotion || false);
+          setHidden(product.hidden || false);
           setImageUrl(product.imageUrl);
         }
         setFetching(false);
@@ -163,6 +165,7 @@ export default function ProductEditPage({ params }: { params: Promise<{ id: stri
         description,
         descriptionImages: cleanedDescImages,
         isPromotion,
+        hidden,
         imageUrl: finalImageUrl,
         soldCount: isNew ? 0 : undefined,
       };
@@ -209,6 +212,10 @@ export default function ProductEditPage({ params }: { params: Promise<{ id: stri
         <div className="flex items-center gap-3">
           <input type="checkbox" id="isPromotion" checked={isPromotion} onChange={(e) => setIsPromotion(e.target.checked)} className="w-4 h-4 accent-mint" />
           <label htmlFor="isPromotion" className="text-sm font-medium cursor-pointer">Đánh dấu là sản phẩm khuyến mãi 🏷️</label>
+        </div>
+        <div className="flex items-center gap-3">
+          <input type="checkbox" id="hiddenProduct" checked={hidden} onChange={(e) => setHidden(e.target.checked)} className="w-4 h-4 accent-amber-500" />
+          <label htmlFor="hiddenProduct" className="text-sm font-medium cursor-pointer">Ẩn sản phẩm khỏi cửa hàng 🙈</label>
         </div>
         <div>
           <label className="text-sm font-medium mb-1.5 block">Danh mục *</label>

@@ -9,6 +9,7 @@ export interface Product {
   imageUrl: string;
   category: string;
   isPromotion: boolean;
+  hidden?: boolean;
   soldCount: number;
   description?: string;
   descriptionImages?: string[];

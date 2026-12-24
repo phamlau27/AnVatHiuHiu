@@ -57,26 +57,32 @@ export async function fetchProductsPage(options: {
   category?: string;
   offset?: number;
   limit?: number;
+  fresh?: boolean;
 }): Promise<FastPageResult> {
   const offset = options.offset ?? 0;
   const pageLimit = options.limit ?? 12;
   const key = `${options.category || "__all__"}:${offset}:${pageLimit}`;
 
-  const cached = fastPageCache.get(key);
-  if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
-    return cached.data;
-  }
+  if (!options.fresh) {
+    const cached = fastPageCache.get(key);
+    if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+      return cached.data;
+    }
 
-  const existing = fastPageInFlight.get(key);
-  if (existing) return existing;
+    const existing = fastPageInFlight.get(key);
+    if (existing) return existing;
+  }
 
   const params = new URLSearchParams({
     offset: String(offset),
     limit: String(pageLimit),
   });
   if (options.category) params.set("category", options.category);
+  if (options.fresh) params.set("fresh", "1");
 
-  const promise = fetch(`/api/products?${params.toString()}`)
+  const promise = fetch(`/api/products?${params.toString()}`, {
+    cache: "no-store",
+  })
     .then(async (res) => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return (await res.json()) as FastPageResult;
@@ -103,13 +109,16 @@ export function prefetchProductsPage(options: {
   });
 }
 
-export async function fetchAllProductsCached(): Promise<Product[]> {
-  if (fastAllCache && Date.now() - fastAllCache.timestamp < CACHE_TTL_MS) {
-    return fastAllCache.data;
+export async function fetchAllProductsCached(fresh = false): Promise<Product[]> {
+  if (!fresh) {
+    if (fastAllCache && Date.now() - fastAllCache.timestamp < CACHE_TTL_MS) {
+      return fastAllCache.data;
+    }
+    if (fastAllInFlight) return fastAllInFlight;
   }
-  if (fastAllInFlight) return fastAllInFlight;
 
-  fastAllInFlight = fetch("/api/products?all=1")
+  const url = fresh ? "/api/products?all=1&fresh=1" : "/api/products?all=1";
+  const promise = fetch(url, { cache: "no-store" })
     .then(async (res) => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = (await res.json()) as { products: Product[] };
@@ -117,16 +126,53 @@ export async function fetchAllProductsCached(): Promise<Product[]> {
       return json.products;
     })
     .finally(() => {
-      fastAllInFlight = null;
+      if (fastAllInFlight === promise) {
+        fastAllInFlight = null;
+      }
     });
 
-  return fastAllInFlight;
+  fastAllInFlight = promise;
+  return promise;
 }
 
 export function prefetchAllProductsForSearch() {
   fetchAllProductsCached().catch(() => {
     // Ignore background prefetch errors
   });
+}
+
+/**
+ * Lightweight real-time listener that tracks hidden product IDs.
+ * Only downloads documents with hidden == true, keeping bandwidth tiny
+ * while giving instant real-time updates when admin hides or unhides products.
+ */
+export function subscribeToHiddenProductIds(
+  callback: (hiddenIds: Set<string>, unhiddenIds: string[]) => void
+) {
+  const q = query(collection(db, "products"), where("hidden", "==", true));
+  let isFirstSnapshot = true;
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const hiddenIds = new Set(snapshot.docs.map((d) => d.id));
+      const unhiddenIds: string[] = [];
+
+      if (!isFirstSnapshot) {
+        snapshot.docChanges().forEach((change) => {
+          if (change.type === "removed") {
+            unhiddenIds.push(change.doc.id);
+          }
+        });
+      }
+      isFirstSnapshot = false;
+
+      callback(hiddenIds, unhiddenIds);
+    },
+    (error) => {
+      console.warn("Error subscribing to hidden product IDs:", error);
+    }
+  );
 }
 
 // ─── Products ────────────────────────────────────────
@@ -475,6 +521,13 @@ export function subscribeToOrdersByIds(ids: string[], callback: (orders: Order[]
 
 // ─── Admin: Products CRUD ────────────────────────────
 
+function invalidateAllCaches() {
+  invalidateProductCache();
+  if (typeof window !== "undefined") {
+    fetch("/api/products", { method: "POST" }).catch(() => {});
+  }
+}
+
 export async function createProduct(
   data: Omit<Product, "id" | "createdAt">
 ): Promise<string> {
@@ -482,7 +535,7 @@ export async function createProduct(
     ...data,
     createdAt: serverTimestamp(),
   });
-  invalidateProductCache();
+  invalidateAllCaches();
   return docRef.id;
 }
 
@@ -491,12 +544,12 @@ export async function updateProduct(
   data: Partial<Omit<Product, "id" | "createdAt">>
 ): Promise<void> {
   await updateDoc(doc(db, "products", id), data);
-  invalidateProductCache();
+  invalidateAllCaches();
 }
 
 export async function deleteProduct(id: string): Promise<void> {
   await deleteDoc(doc(db, "products", id));
-  invalidateProductCache();
+  invalidateAllCaches();
 }
 
 export function subscribeToAllProducts(callback: (products: Product[]) => void) {

@@ -23,13 +23,14 @@ interface LightweightProduct {
   imageUrl: string;
   category: string;
   isPromotion: boolean;
+  hidden: boolean;
   soldCount: number;
   description?: string;
   hasDescriptionImages: boolean;
   createdAt: number;
 }
 
-const SERVER_CACHE_TTL_MS = 60 * 1000; // 60 seconds
+const SERVER_CACHE_TTL_MS = 10 * 1000; // 10 seconds fallback across serverless instances
 let cachedProducts: LightweightProduct[] | null = null;
 let cacheTimestamp = 0;
 
@@ -55,9 +56,9 @@ function readTimestampMs(field?: FirestoreValue, fallback?: string): number {
   return Number.isNaN(ms) ? 0 : ms;
 }
 
-async function getLightweightProducts(): Promise<LightweightProduct[]> {
+async function getLightweightProducts(forceFresh = false): Promise<LightweightProduct[]> {
   const now = Date.now();
-  if (cachedProducts && cachedProducts.length > 0 && now - cacheTimestamp < SERVER_CACHE_TTL_MS) {
+  if (!forceFresh && cachedProducts && cachedProducts.length > 0 && now - cacheTimestamp < SERVER_CACHE_TTL_MS) {
     return cachedProducts;
   }
 
@@ -73,6 +74,7 @@ async function getLightweightProducts(): Promise<LightweightProduct[]> {
     "imageUrl",
     "category",
     "isPromotion",
+    "hidden",
     "soldCount",
     "description",
     "createdAt",
@@ -116,6 +118,7 @@ async function getLightweightProducts(): Promise<LightweightProduct[]> {
         imageUrl: readString(f.imageUrl),
         category: readString(f.category),
         isPromotion: readBoolean(f.isPromotion),
+        hidden: readBoolean(f.hidden),
         soldCount: readNumber(f.soldCount),
         description,
         hasDescriptionImages: Boolean(description),
@@ -141,10 +144,11 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const category = searchParams.get("category") || undefined;
     const all = searchParams.get("all") === "1";
+    const fresh = searchParams.get("fresh") === "1";
     const offset = Math.max(0, parseInt(searchParams.get("offset") || "0", 10) || 0);
     const limitParam = Math.min(50, Math.max(1, parseInt(searchParams.get("limit") || "12", 10) || 12));
 
-    let items = await getLightweightProducts();
+    let items = (await getLightweightProducts(fresh)).filter((p) => !p.hidden);
     if (category) {
       items = items.filter((p) => p.category === category);
     }
@@ -157,7 +161,7 @@ export async function GET(req: NextRequest) {
       { products: result, hasMore, total },
       {
         headers: {
-          "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300",
+          "Cache-Control": "no-store, max-age=0",
         },
       }
     );
@@ -168,4 +172,10 @@ export async function GET(req: NextRequest) {
       { status: 500 }
     );
   }
+}
+
+export async function POST() {
+  cachedProducts = null;
+  cacheTimestamp = 0;
+  return NextResponse.json({ ok: true });
 }
