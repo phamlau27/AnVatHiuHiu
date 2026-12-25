@@ -25,6 +25,9 @@ async function getMetaProducts(forceFresh = false): Promise<LightweightProduct[]
     "name",
     "price",
     "promoPrice",
+    "wholesalePrice",
+    "sellRetail",
+    "sellWholesale",
     "category",
     "isPromotion",
     "hidden",
@@ -77,12 +80,15 @@ export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const category = searchParams.get("category") || undefined;
+    const channel = searchParams.get("channel") === "wholesale" ? "wholesale" : "retail";
     const all = searchParams.get("all") === "1";
     const fresh = searchParams.get("fresh") === "1";
     const offset = Math.max(0, parseInt(searchParams.get("offset") || "0", 10) || 0);
     const limitParam = Math.min(50, Math.max(1, parseInt(searchParams.get("limit") || "12", 10) || 12));
 
-    let items = (await getMetaProducts(fresh)).filter((p) => !p.hidden);
+    let items = (await getMetaProducts(fresh)).filter(
+      (p) => !p.hidden && (channel === "wholesale" ? p.sellWholesale : p.sellRetail)
+    );
     if (category) {
       items = items.filter((p) => p.category === category);
     }

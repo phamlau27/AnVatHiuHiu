@@ -4,25 +4,38 @@ import Link from "next/link";
 import { useState, useEffect } from "react";
 import { useUIStore } from "@/stores/uiStore";
 import { useCartStore } from "@/stores/cartStore";
-import { useOrderHistoryStore } from "@/stores/orderHistoryStore";
+import { useWholesaleCartStore } from "@/stores/wholesaleCartStore";
+import { useOrderHistoryStore, useWholesaleOrderHistoryStore } from "@/stores/orderHistoryStore";
 import { useHasMounted } from "@/hooks/useHasMounted";
 import { motion } from "framer-motion";
 import { subscribeToOrdersByIds } from "@/lib/firestore";
 
-export default function Header() {
+export default function Header({ mode = "retail" }: { mode?: "retail" | "wholesale" }) {
   const mounted = useHasMounted();
   const openCart = useUIStore((s) => s.openCart);
-  const totalItems = useCartStore((s) => s.getTotalItems());
-  const orderIds = useOrderHistoryStore((s) => s.orderIds);
+  const retailTotalItems = useCartStore((s) => s.getTotalItems());
+  const wholesaleTotalItems = useWholesaleCartStore((s) => s.getTotalItems());
+  const totalItems = mode === "wholesale" ? wholesaleTotalItems : retailTotalItems;
+  const homeHref = mode === "wholesale" ? "/ban-si" : "/";
+  const searchHref = mode === "wholesale" ? "/ban-si/search" : "/search";
+  const ordersHref = mode === "wholesale" ? "/ban-si/orders" : "/orders";
+  const retailOrderIds = useOrderHistoryStore((s) => s.orderIds);
+  const wholesaleOrderIds = useWholesaleOrderHistoryStore((s) => s.orderIds);
+  const orderIds = mode === "wholesale" ? wholesaleOrderIds : retailOrderIds;
   const [activeOrderCount, setActiveOrderCount] = useState(0);
 
   useEffect(() => {
     if (!mounted || orderIds.length === 0) return;
     const unsub = subscribeToOrdersByIds(orderIds, (orders) => {
-      setActiveOrderCount(orders.filter(o => o.status === "new" || o.status === "processing").length);
+      const channelOrders = orders.filter((o) =>
+        mode === "wholesale" ? o.orderType === "wholesale" : o.orderType !== "wholesale"
+      );
+      setActiveOrderCount(
+        channelOrders.filter((o) => o.status === "new" || o.status === "processing").length
+      );
     });
     return () => unsub();
-  }, [mounted, orderIds]);
+  }, [mounted, orderIds, mode]);
 
   const displayedOrderCount = mounted && orderIds.length > 0 ? activeOrderCount : 0;
 
@@ -30,7 +43,7 @@ export default function Header() {
     <header className="sticky top-0 z-50 glass border-b border-white/40">
       <div className="max-w-5xl mx-auto px-4 h-14 flex items-center justify-between">
         {/* ── Logo ── */}
-        <Link href="/" className="flex items-center gap-2 group">
+        <Link href={homeHref} className="flex items-center gap-2 group">
           {/* Brand Logo (Avatar) */}
           <div className="relative w-9 h-9 flex items-center justify-center rounded-xl overflow-hidden border border-teal-100 shadow-sm group-hover:scale-105 transition-transform duration-300 p-0.5 bg-white">
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -46,7 +59,7 @@ export default function Header() {
         <div className="flex items-center gap-0.5">
           {/* Search */}
           <Link
-            href="/search"
+            href={searchHref}
             className="p-2.5 rounded-xl hover:bg-teal-50 transition-colors"
             aria-label="Tìm kiếm"
           >
@@ -57,7 +70,7 @@ export default function Header() {
 
           {/* Orders */}
           <Link
-            href="/orders"
+            href={ordersHref}
             className="relative p-2.5 rounded-xl hover:bg-teal-50 transition-colors"
             aria-label="Đơn hàng"
           >

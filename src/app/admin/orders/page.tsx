@@ -25,6 +25,7 @@ export default function AdminOrdersPage() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<"all" | "new" | "processing" | "completed" | "cancelled">("new");
+  const [channelFilter, setChannelFilter] = useState<"all" | "retail" | "wholesale">("all");
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
 
   useEffect(() => {
@@ -60,6 +61,12 @@ export default function AdminOrdersPage() {
   }
 
   const filtered = orders.filter((o) => {
+    const matchesChannel =
+      channelFilter === "all" ||
+      (channelFilter === "wholesale"
+        ? o.orderType === "wholesale"
+        : o.orderType !== "wholesale");
+    if (!matchesChannel) return false;
     if (filter === "all") return true;
     if (filter === "completed" && o.status === "archived") return true; // fallback for old data
     return o.status === filter;
@@ -77,6 +84,24 @@ export default function AdminOrdersPage() {
     <div className="max-w-5xl mx-auto space-y-4">
       <div className="flex items-center justify-between flex-wrap gap-3">
         <h1 className="text-2xl font-bold">📦 Quản lý đơn hàng</h1>
+        <div className="flex gap-1.5 bg-white p-1 rounded-xl border border-border">
+          {(["all", "retail", "wholesale"] as const).map((c) => (
+            <button
+              key={c}
+              type="button"
+              onClick={() => setChannelFilter(c)}
+              className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                channelFilter === c
+                  ? "bg-mint text-white"
+                  : "text-text-secondary hover:bg-surface"
+              }`}
+            >
+              {c === "all" && "Tất cả"}
+              {c === "retail" && "Đơn Lẻ"}
+              {c === "wholesale" && "🏷️ Đơn Sỉ"}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Filter Tabs */}
@@ -129,7 +154,16 @@ export default function AdminOrdersPage() {
                     className="hover:bg-surface/50 transition-colors cursor-pointer"
                     onClick={() => setSelectedOrder(order)}
                   >
-                    <td className="px-5 py-3 font-medium">{order.customerName}</td>
+                    <td className="px-5 py-3 font-medium">
+                      <div className="flex items-center gap-2">
+                        <span>{order.customerName}</span>
+                        {order.orderType === "wholesale" && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-700">
+                            Đơn Sỉ
+                          </span>
+                        )}
+                      </div>
+                    </td>
                     <td className="px-5 py-3 text-text-secondary">{order.phone}</td>
                     <td className="px-5 py-3">
                       {order.type === "delivery" ? "🚚" : "🏪"}
@@ -190,7 +224,14 @@ export default function AdminOrdersPage() {
                 onClick={() => setSelectedOrder(order)}
               >
                 <div className="flex items-center justify-between mb-1">
-                  <span className="font-semibold">{order.customerName}</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-semibold">{order.customerName}</span>
+                    {order.orderType === "wholesale" && (
+                      <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-700">
+                        Đơn Sỉ
+                      </span>
+                    )}
+                  </div>
                   <span className="font-bold text-mint-dark text-sm">
                     {formatPrice(order.totalPrice)}
                   </span>

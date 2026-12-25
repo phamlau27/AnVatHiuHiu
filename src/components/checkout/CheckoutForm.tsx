@@ -1,24 +1,37 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import { useCartStore } from "@/stores/cartStore";
-import { useOrderHistoryStore } from "@/stores/orderHistoryStore";
-import { createOrder, getProductsByIds } from "@/lib/firestore";
+import { useWholesaleCartStore } from "@/stores/wholesaleCartStore";
+import { useOrderHistoryStore, useWholesaleOrderHistoryStore } from "@/stores/orderHistoryStore";
+import { createOrder, getProductsByIds, subscribeToProductsByIds } from "@/lib/firestore";
 import { showToast } from "@/components/ui/Toast";
 import { formatPrice } from "@/data/mockProducts";
+import { isRetailProduct, isWholesaleProduct } from "@/types";
 
 const PICKUP_ADDRESS =
   "23 Nguyễn Thái Học, Phường Tân Thành, Quận Tân Phú, TP.HCM";
 
-export default function CheckoutForm() {
+export default function CheckoutForm({ mode = "retail" }: { mode?: "retail" | "wholesale" }) {
   const router = useRouter();
-  const rawItems = useCartStore((s) => s.items);
+  const isWholesale = mode === "wholesale";
+  const retailRawItems = useCartStore((s) => s.items);
+  const retailTotalPrice = useCartStore((s) => s.getTotalPrice());
+  const retailClearSelected = useCartStore((s) => s.clearSelectedCart);
+
+  const wholesaleRawItems = useWholesaleCartStore((s) => s.items);
+  const wholesaleTotalPrice = useWholesaleCartStore((s) => s.getTotalPrice());
+  const wholesaleClearSelected = useWholesaleCartStore((s) => s.clearSelectedCart);
+
+  const rawItems = isWholesale ? wholesaleRawItems : retailRawItems;
   const items = useMemo(() => rawItems.filter((i) => i.selected), [rawItems]);
-  const totalPrice = useCartStore((s) => s.getTotalPrice());
-  const clearSelectedCart = useCartStore((s) => s.clearSelectedCart);
-  const addOrderId = useOrderHistoryStore((s) => s.addOrderId);
+  const totalPrice = isWholesale ? wholesaleTotalPrice : retailTotalPrice;
+  const clearSelectedCart = isWholesale ? wholesaleClearSelected : retailClearSelected;
+  const retailAddOrderId = useOrderHistoryStore((s) => s.addOrderId);
+  const wholesaleAddOrderId = useWholesaleOrderHistoryStore((s) => s.addOrderId);
+  const addOrderId = isWholesale ? wholesaleAddOrderId : retailAddOrderId;
 
   const [type, setType] = useState<"delivery" | "pickup">("delivery");
   const [name, setName] = useState("");
@@ -26,9 +39,39 @@ export default function CheckoutForm() {
   const [address, setAddress] = useState("");
   const [note, setNote] = useState("");
   const [loading, setLoading] = useState(false);
+  const [invalidIds, setInvalidIds] = useState<string[]>([]);
 
+  useEffect(() => {
+    if (items.length === 0) return;
+    const productIds = items.map((i) => i.productId);
+    const storeApi = isWholesale ? useWholesaleCartStore : useCartStore;
+
+    const unsub = subscribeToProductsByIds(productIds, (validProducts) => {
+      const available = validProducts.filter(
+        (p) => !p.hidden && (isWholesale ? isWholesaleProduct(p) : isRetailProduct(p))
+      );
+      const validSet = new Set(available.map((p) => p.id));
+      const badIds = productIds.filter((id) => !validSet.has(id));
+      setInvalidIds(badIds);
+      storeApi.getState().syncItems(available);
+
+      if (badIds.length > 0) {
+        const { items: latestItems, toggleSelectItem } = storeApi.getState();
+        latestItems.forEach((item) => {
+          if (item.selected && badIds.includes(item.productId)) {
+            toggleSelectItem(item.productId);
+          }
+        });
+      }
+    });
+
+    return () => unsub();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items.length, isWholesale]);
+
+  const hasUnavailable = items.some((i) => invalidIds.includes(i.productId));
   const isValid =
-    name.trim() && phone.trim() && (type === "pickup" || address.trim());
+    name.trim() && phone.trim() && (type === "pickup" || address.trim()) && !hasUnavailable;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -36,10 +79,12 @@ export default function CheckoutForm() {
 
     setLoading(true);
     try {
-      // Verify all selected products still exist and are not hidden
+      // Verify all selected products still exist, are not hidden, and match channel
       const latestProducts = await getProductsByIds(items.map((i) => i.productId));
       const availableMap = new Map(
-        latestProducts.filter((p) => !p.hidden).map((p) => [p.id, p])
+        latestProducts
+          .filter((p) => !p.hidden && (isWholesale ? isWholesaleProduct(p) : isRetailProduct(p)))
+          .map((p) => [p.id, p])
       );
       const unavailable = items.filter((item) => !availableMap.has(item.productId));
       if (unavailable.length > 0) {
@@ -56,6 +101,7 @@ export default function CheckoutForm() {
         phone: phone.trim(),
         address: type === "pickup" ? PICKUP_ADDRESS : address.trim(),
         type,
+        orderType: mode,
         note: note.trim(),
         items: items.map((i) => ({
           productId: i.productId,
@@ -90,12 +136,13 @@ export default function CheckoutForm() {
           })),
           totalPrice,
           type,
+          orderType: mode,
         }),
       }).catch(() => {}); // Silent fail - Telegram is optional
 
       // Wait a bit before redirect for user to see notification
       setTimeout(() => {
-        router.push("/orders");
+        router.push(isWholesale ? "/ban-si/orders" : "/orders");
       }, 2000);
     } catch (err) {
       console.error("Order creation failed:", err);

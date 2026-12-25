@@ -3,17 +3,27 @@
 import Image from "next/image";
 import { motion } from "framer-motion";
 import { useCartStore } from "@/stores/cartStore";
+import { useWholesaleCartStore } from "@/stores/wholesaleCartStore";
 import { formatPrice } from "@/data/mockProducts";
 import type { CartItem as CartItemType } from "@/types";
 
 interface CartItemProps {
   item: CartItemType;
   isInvalid?: boolean;
+  mode?: "retail" | "wholesale";
 }
 
-export default function CartItem({ item, isInvalid = false }: CartItemProps) {
-  const updateQuantity = useCartStore((s) => s.updateQuantity);
-  const removeItem = useCartStore((s) => s.removeItem);
+export default function CartItem({ item, isInvalid = false, mode = "retail" }: CartItemProps) {
+  const retailUpdate = useCartStore((s) => s.updateQuantity);
+  const retailRemove = useCartStore((s) => s.removeItem);
+  const wholesaleUpdate = useWholesaleCartStore((s) => s.updateQuantity);
+  const wholesaleRemove = useWholesaleCartStore((s) => s.removeItem);
+  const updateQuantity = mode === "wholesale" ? wholesaleUpdate : retailUpdate;
+  const removeItem = mode === "wholesale" ? wholesaleRemove : retailRemove;
+  const toggleSelectItem =
+    mode === "wholesale"
+      ? useWholesaleCartStore.getState().toggleSelectItem
+      : useCartStore.getState().toggleSelectItem;
 
   return (
     <motion.div
@@ -28,7 +38,7 @@ export default function CartItem({ item, isInvalid = false }: CartItemProps) {
           type="checkbox"
           checked={item.selected && !isInvalid}
           disabled={isInvalid}
-          onChange={() => useCartStore.getState().toggleSelectItem(item.productId)}
+          onChange={() => toggleSelectItem(item.productId)}
           className="w-5 h-5 rounded accent-mint cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
         />
       </div>
@@ -74,7 +84,20 @@ export default function CartItem({ item, isInvalid = false }: CartItemProps) {
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 12H4" />
               </svg>
             </button>
-            <span className="text-sm font-semibold w-6 text-center">{item.quantity}</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={item.quantity}
+              onChange={(e) => {
+                const raw = e.target.value.replace(/\D/g, "");
+                if (raw === "") return;
+                const next = Math.min(9999, Math.max(1, parseInt(raw, 10)));
+                updateQuantity(item.productId, next);
+              }}
+              onFocus={(e) => e.target.select()}
+              aria-label={`Số lượng ${item.name}`}
+              className="text-sm font-semibold w-10 text-center bg-transparent focus:outline-none"
+            />
             <button
               onClick={() => updateQuantity(item.productId, item.quantity + 1)}
               className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-border transition-colors text-text-secondary"

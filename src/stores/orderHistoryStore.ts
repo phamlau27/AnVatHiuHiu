@@ -25,3 +25,20 @@ export const useOrderHistoryStore = create<OrderHistoryStore>()(
     }
   )
 );
+
+export const useWholesaleOrderHistoryStore = create<OrderHistoryStore>()(
+  persist(
+    (set, get) => ({
+      orderIds: [],
+
+      addOrderId: (id) => {
+        set({ orderIds: [id, ...get().orderIds] });
+      },
+
+      getOrderIds: () => get().orderIds,
+    }),
+    {
+      name: "an-vat-hai-hiu-wholesale-orders",
+    }
+  )
+);

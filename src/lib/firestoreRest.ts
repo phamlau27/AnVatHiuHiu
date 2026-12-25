@@ -18,6 +18,9 @@ export interface LightweightProduct {
   name: string;
   price: number;
   promoPrice?: number;
+  wholesalePrice?: number;
+  sellRetail: boolean;
+  sellWholesale: boolean;
   imageUrl: string;
   category: string;
   isPromotion: boolean;
@@ -54,6 +57,14 @@ export function parseFirestoreDoc(doc: FirestoreDoc): LightweightProduct {
   const id = doc.name.split("/").pop() || "";
   const f = doc.fields ?? {};
   const promoPriceVal = readNumber(f.promoPrice);
+  const hasWholesalePrice =
+    f.wholesalePrice?.integerValue !== undefined ||
+    f.wholesalePrice?.doubleValue !== undefined;
+  const wholesalePriceVal = hasWholesalePrice ? readNumber(f.wholesalePrice) : undefined;
+  const sellRetail =
+    f.sellRetail?.booleanValue !== undefined ? f.sellRetail.booleanValue : true;
+  const sellWholesale =
+    f.sellWholesale?.booleanValue !== undefined ? f.sellWholesale.booleanValue : true;
   const description = readString(f.description);
 
   return {
@@ -61,6 +72,9 @@ export function parseFirestoreDoc(doc: FirestoreDoc): LightweightProduct {
     name: readString(f.name),
     price: readNumber(f.price),
     promoPrice: promoPriceVal > 0 ? promoPriceVal : undefined,
+    wholesalePrice: wholesalePriceVal,
+    sellRetail,
+    sellWholesale,
     imageUrl: readString(f.imageUrl),
     category: readString(f.category),
     isPromotion: readBoolean(f.isPromotion),

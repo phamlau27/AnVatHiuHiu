@@ -41,8 +41,8 @@ interface FastPageResult {
 }
 const fastPageCache = new Map<string, { data: FastPageResult; timestamp: number }>();
 const fastPageInFlight = new Map<string, Promise<FastPageResult>>();
-let fastAllCache: { data: Product[]; timestamp: number } | null = null;
-let fastAllInFlight: Promise<Product[]> | null = null;
+const fastAllCacheMap = new Map<string, { data: Product[]; timestamp: number }>();
+const fastAllInFlightMap = new Map<string, Promise<Product[]>>();
 
 interface StreamCacheEntry {
   products: Product[];
@@ -58,14 +58,15 @@ export function invalidateProductCache() {
   allProductsCache = null;
   fastPageCache.clear();
   fastPageInFlight.clear();
-  fastAllCache = null;
-  fastAllInFlight = null;
+  fastAllCacheMap.clear();
+  fastAllInFlightMap.clear();
   streamPageCache.clear();
 }
 
 export async function streamProductsPage(
   options: {
     category?: string;
+    channel?: "retail" | "wholesale";
     offset?: number;
     limit?: number;
     fresh?: boolean;
@@ -79,7 +80,8 @@ export async function streamProductsPage(
 ) {
   const offset = options.offset ?? 0;
   const pageLimit = options.limit ?? 12;
-  const key = `${options.category || "__all__"}:${offset}:${pageLimit}`;
+  const channel = options.channel ?? "retail";
+  const key = `${channel}:${options.category || "__all__"}:${offset}:${pageLimit}`;
 
   if (!options.fresh) {
     const cached = streamPageCache.get(key);
@@ -98,6 +100,7 @@ export async function streamProductsPage(
   const params = new URLSearchParams({
     offset: String(offset),
     limit: String(pageLimit),
+    channel,
   });
   if (options.category) params.set("category", options.category);
 
@@ -270,34 +273,41 @@ export function prefetchProductsPage(options: {
   });
 }
 
-export async function fetchAllProductsCached(fresh = false): Promise<Product[]> {
+export async function fetchAllProductsCached(
+  fresh = false,
+  channel: "retail" | "wholesale" = "retail"
+): Promise<Product[]> {
   if (!fresh) {
-    if (fastAllCache && Date.now() - fastAllCache.timestamp < CACHE_TTL_MS) {
-      return fastAllCache.data;
+    const cached = fastAllCacheMap.get(channel);
+    if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+      return cached.data;
     }
-    if (fastAllInFlight) return fastAllInFlight;
+    const existing = fastAllInFlightMap.get(channel);
+    if (existing) return existing;
   }
 
-  const url = fresh ? "/api/products?all=1&fresh=1" : "/api/products?all=1";
-  const promise = fetch(url, { cache: "no-store" })
+  const params = new URLSearchParams({ all: "1", channel });
+  if (fresh) params.set("fresh", "1");
+
+  const promise = fetch(`/api/products?${params.toString()}`, { cache: "no-store" })
     .then(async (res) => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = (await res.json()) as { products: Product[] };
-      fastAllCache = { data: json.products, timestamp: Date.now() };
+      fastAllCacheMap.set(channel, { data: json.products, timestamp: Date.now() });
       return json.products;
     })
     .finally(() => {
-      if (fastAllInFlight === promise) {
-        fastAllInFlight = null;
+      if (fastAllInFlightMap.get(channel) === promise) {
+        fastAllInFlightMap.delete(channel);
       }
     });
 
-  fastAllInFlight = promise;
+  fastAllInFlightMap.set(channel, promise);
   return promise;
 }
 
-export function prefetchAllProductsForSearch() {
-  fetchAllProductsCached().catch(() => {
+export function prefetchAllProductsForSearch(channel: "retail" | "wholesale" = "retail") {
+  fetchAllProductsCached(false, channel).catch(() => {
     // Ignore background prefetch errors
   });
 }
@@ -574,12 +584,14 @@ export async function createOrder(data: {
   phone: string;
   address: string;
   type: "delivery" | "pickup";
+  orderType?: "retail" | "wholesale";
   note: string;
   items: OrderItem[];
   totalPrice: number;
 }): Promise<string> {
   const docRef = await addDoc(collection(db, "orders"), {
     ...data,
+    orderType: data.orderType ?? "retail",
     status: "new",
     createdAt: serverTimestamp(),
   });

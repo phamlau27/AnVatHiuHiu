@@ -5,6 +5,9 @@ const STREAM_FIELDS = [
   "name",
   "price",
   "promoPrice",
+  "wholesalePrice",
+  "sellRetail",
+  "sellWholesale",
   "imageUrl",
   "category",
   "isPromotion",
@@ -21,6 +24,7 @@ const STREAM_FIELDS = [
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const category = searchParams.get("category") || undefined;
+  const channel = searchParams.get("channel") === "wholesale" ? "wholesale" : "retail";
   const startOffset = Math.max(0, parseInt(searchParams.get("offset") || "0", 10) || 0);
   const targetLimit = Math.min(24, Math.max(1, parseInt(searchParams.get("limit") || "12", 10) || 12));
 
@@ -58,7 +62,9 @@ export async function GET(req: NextRequest) {
 
           for (const item of batch) {
             cursorOffset++;
-            if (item.hidden) continue;
+            const matchesChannel =
+              channel === "wholesale" ? item.sellWholesale : item.sellRetail;
+            if (item.hidden || !matchesChannel) continue;
 
             if (sentCount < targetLimit) {
               controller.enqueue(
@@ -84,9 +90,11 @@ export async function GET(req: NextRequest) {
             category,
             offset: cursorOffset,
             limit: 4,
-            fields: ["hidden"],
+            fields: ["hidden", "sellRetail", "sellWholesale"],
           });
-          hasMore = probe.some((p) => !p.hidden);
+          hasMore = probe.some(
+            (p) => !p.hidden && (channel === "wholesale" ? p.sellWholesale : p.sellRetail)
+          );
         }
 
         controller.enqueue(

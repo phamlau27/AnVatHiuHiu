@@ -14,18 +14,19 @@ export default function ClientLayout({
 }) {
   const pathname = usePathname();
   const isAdmin = pathname.startsWith("/admin");
+  const mode = pathname.startsWith("/ban-si") ? "wholesale" : "retail";
 
   return (
     <>
-      {!isAdmin && <Header />}
+      {!isAdmin && <Header mode={mode} />}
       <main className={`flex-1 ${!isAdmin ? "pb-16 md:pb-0" : ""}`}>
         {children}
       </main>
       {!isAdmin && (
         <>
-          <BottomNav />
+          <BottomNav mode={mode} />
           <FloatingContact />
-          <CartDrawer />
+          <CartDrawer mode={mode} />
         </>
       )}
       <ToastProvider />

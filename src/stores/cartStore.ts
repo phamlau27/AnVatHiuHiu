@@ -94,8 +94,7 @@ export const useCartStore = create<CartStore>()(
       getTotalPrice: () =>
         get().items.filter(i => i.selected).reduce((sum, i) => sum + i.price * i.quantity, 0),
 
-      getTotalItems: () =>
-        get().items.reduce((sum, i) => sum + i.quantity, 0),
+      getTotalItems: () => get().items.length,
       
       getSelectedItemsCount: () => 
         get().items.filter(i => i.selected).length,

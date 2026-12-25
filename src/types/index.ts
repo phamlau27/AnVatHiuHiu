@@ -6,6 +6,9 @@ export interface Product {
   name: string;
   price: number;
   promoPrice?: number;
+  wholesalePrice?: number;
+  sellRetail?: boolean;
+  sellWholesale?: boolean;
   imageUrl: string;
   category: string;
   isPromotion: boolean;
@@ -15,6 +18,23 @@ export interface Product {
   descriptionImages?: string[];
   hasDescriptionImages?: boolean;
   createdAt: Timestamp | { seconds: number; nanoseconds: number } | number;
+}
+
+export function getWholesalePrice(
+  product: Pick<Product, "price" | "wholesalePrice">
+): number {
+  if (typeof product.wholesalePrice === "number" && product.wholesalePrice >= 0) {
+    return product.wholesalePrice;
+  }
+  return Math.max(0, product.price - 10000);
+}
+
+export function isRetailProduct(product: Pick<Product, "sellRetail">): boolean {
+  return product.sellRetail !== false;
+}
+
+export function isWholesaleProduct(product: Pick<Product, "sellWholesale">): boolean {
+  return product.sellWholesale !== false;
 }
 
 // ─── Order ───────────────────────────────────────────
@@ -35,6 +55,7 @@ export interface Order {
   items: OrderItem[];
   totalPrice: number;
   status: "new" | "processing" | "completed" | "cancelled" | "archived";
+  orderType?: "retail" | "wholesale";
   adminDeleted?: boolean;
   createdAt: Timestamp;
 }

@@ -16,6 +16,9 @@ export default function ProductEditPage({ params }: { params: Promise<{ id: stri
   const [name, setName] = useState("");
   const [price, setPrice] = useState("");
   const [promoPrice, setPromoPrice] = useState("");
+  const [wholesalePrice, setWholesalePrice] = useState("");
+  const [sellRetail, setSellRetail] = useState(true);
+  const [sellWholesale, setSellWholesale] = useState(true);
   const [category, setCategory] = useState<string>(CATEGORIES[0].slug);
   const [description, setDescription] = useState("");
   const [descriptionImages, setDescriptionImages] = useState<string[]>([]);
@@ -35,6 +38,11 @@ export default function ProductEditPage({ params }: { params: Promise<{ id: stri
           setName(product.name);
           setPrice(product.price.toString());
           setPromoPrice(product.promoPrice?.toString() || "");
+          setWholesalePrice(
+            product.wholesalePrice !== undefined ? product.wholesalePrice.toString() : ""
+          );
+          setSellRetail(product.sellRetail !== false);
+          setSellWholesale(product.sellWholesale !== false);
           setCategory(product.category);
           setDescription(product.description || "");
           setDescriptionImages(product.descriptionImages || []);
@@ -161,6 +169,9 @@ export default function ProductEditPage({ params }: { params: Promise<{ id: stri
         name,
         price: Number(price),
         promoPrice: promoPrice ? Number(promoPrice) : undefined,
+        wholesalePrice: wholesalePrice !== "" ? Number(wholesalePrice) : undefined,
+        sellRetail,
+        sellWholesale,
         category,
         description,
         descriptionImages: cleanedDescImages,
@@ -208,6 +219,30 @@ export default function ProductEditPage({ params }: { params: Promise<{ id: stri
             <label className="text-sm font-medium mb-1.5 block">Giá khuyến mãi</label>
             <input type="number" value={promoPrice} onChange={(e) => setPromoPrice(e.target.value)} placeholder="Để trống nếu không có" className="w-full px-4 py-3 bg-surface border border-border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-mint/50" />
           </div>
+        </div>
+        <div>
+          <label className="text-sm font-medium mb-1.5 block">Giá sỉ (VND)</label>
+          <input
+            type="number"
+            value={wholesalePrice}
+            onChange={(e) => setWholesalePrice(e.target.value)}
+            placeholder={
+              price && Number(price) > 0
+                ? `Để trống = mặc định ${Math.max(0, Number(price) - 10000).toLocaleString("vi-VN")}đ (giá lẻ - 10.000đ)`
+                : "Để trống = giá lẻ - 10.000đ"
+            }
+            className="w-full px-4 py-3 bg-surface border border-border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-mint/50"
+          />
+        </div>
+        <div className="flex flex-wrap gap-5 py-1">
+          <label className="flex items-center gap-2 text-sm font-medium cursor-pointer">
+            <input type="checkbox" checked={sellRetail} onChange={(e) => setSellRetail(e.target.checked)} className="w-4 h-4 accent-mint" />
+            <span>Bán ở trang Lẻ (/)</span>
+          </label>
+          <label className="flex items-center gap-2 text-sm font-medium cursor-pointer">
+            <input type="checkbox" checked={sellWholesale} onChange={(e) => setSellWholesale(e.target.checked)} className="w-4 h-4 accent-purple-600" />
+            <span>Bán ở trang Sỉ (/ban-si)</span>
+          </label>
         </div>
         <div className="flex items-center gap-3">
           <input type="checkbox" id="isPromotion" checked={isPromotion} onChange={(e) => setIsPromotion(e.target.checked)} className="w-4 h-4 accent-mint" />

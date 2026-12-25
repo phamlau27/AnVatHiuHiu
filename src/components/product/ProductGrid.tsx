@@ -8,12 +8,14 @@ interface ProductGridProps {
   products: Product[];
   loading?: boolean;
   emptyMessage?: string;
+  mode?: "retail" | "wholesale";
 }
 
 export default function ProductGrid({
   products,
   loading = false,
   emptyMessage = "Không tìm thấy sản phẩm nào",
+  mode = "retail",
 }: ProductGridProps) {
   if (loading) {
     return (
@@ -37,7 +39,7 @@ export default function ProductGrid({
   return (
     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
       {products.map((product, index) => (
-        <ProductCard key={product.id} product={product} index={index} />
+        <ProductCard key={product.id} product={product} index={index} mode={mode} />
       ))}
     </div>
   );

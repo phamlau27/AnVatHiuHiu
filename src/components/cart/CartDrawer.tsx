@@ -3,51 +3,68 @@
 import { motion, AnimatePresence } from "framer-motion";
 import { useUIStore } from "@/stores/uiStore";
 import { useCartStore } from "@/stores/cartStore";
+import { useWholesaleCartStore } from "@/stores/wholesaleCartStore";
 import { useHasMounted } from "@/hooks/useHasMounted";
 import CartItem from "./CartItem";
 import { formatPrice } from "@/data/mockProducts";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { subscribeToProductsByIds } from "@/lib/firestore";
+import { isRetailProduct, isWholesaleProduct } from "@/types";
 
-export default function CartDrawer() {
+export default function CartDrawer({ mode = "retail" }: { mode?: "retail" | "wholesale" }) {
   const mounted = useHasMounted();
   const isOpen = useUIStore((s) => s.isCartOpen);
   const closeCart = useUIStore((s) => s.closeCart);
   const cartMode = useUIStore((s) => s.cartMode);
   const onCartSubmit = useUIStore((s) => s.onCartSubmit);
-  const items = useCartStore((s) => s.items);
-  const totalItems = useCartStore((s) => s.getTotalItems());
-  const totalPrice = useCartStore((s) => s.getTotalPrice());
-  const selectedCount = useCartStore((s) => s.getSelectedItemsCount());
-  const allSelected = items.length > 0 && items.every(i => i.selected);
 
+  const retailItems = useCartStore((s) => s.items);
+  const retailTotalItems = useCartStore((s) => s.getTotalItems());
+
+  const wholesaleItems = useWholesaleCartStore((s) => s.items);
+  const wholesaleTotalItems = useWholesaleCartStore((s) => s.getTotalItems());
+
+  const isWholesale = mode === "wholesale";
+  const items = isWholesale ? wholesaleItems : retailItems;
+  const totalItems = isWholesale ? wholesaleTotalItems : retailTotalItems;
   const [invalidProductIds, setInvalidProductIds] = useState<string[]>([]);
   const [validatedKey, setValidatedKey] = useState<string | null>(null);
   const currentKey = isOpen && items.length > 0 ? items.map((i) => i.productId).join(",") : null;
   const isValidating = currentKey !== null && validatedKey !== currentKey;
+
+  const validItems = items.filter((i) => !invalidProductIds.includes(i.productId));
+  const validSelectedItems = validItems.filter((i) => i.selected);
+  const selectedCount = isValidating ? 0 : validSelectedItems.length;
+  const totalPrice = isValidating
+    ? 0
+    : validSelectedItems.reduce((sum, i) => sum + i.price * i.quantity, 0);
+  const allSelected = validItems.length > 0 && validItems.every((i) => i.selected);
 
   useEffect(() => {
     if (!isOpen || items.length === 0) return;
 
     const productIds = items.map((i) => i.productId);
     const key = productIds.join(",");
+    const storeApi = isWholesale ? useWholesaleCartStore : useCartStore;
 
     const unsub = subscribeToProductsByIds(productIds, (validProducts) => {
-      // Hidden products are treated as unavailable for ordering
-      const availableProducts = validProducts.filter((p) => !p.hidden);
+      // Hidden or wrong-channel products are treated as unavailable for ordering
+      const availableProducts = validProducts.filter(
+        (p) => !p.hidden && (isWholesale ? isWholesaleProduct(p) : isRetailProduct(p))
+      );
       const validIds = new Set(availableProducts.map((p) => p.id));
       const invalidIds = productIds.filter((id) => !validIds.has(id));
 
       // Update local store with fresh data (price, name, etc.)
-      useCartStore.getState().syncItems(availableProducts);
+      storeApi.getState().syncItems(availableProducts);
 
       setInvalidProductIds(invalidIds);
       setValidatedKey(key);
 
       // Auto unselect invalid items
       if (invalidIds.length > 0) {
-        const { items: latestItems, toggleSelectItem } = useCartStore.getState();
+        const { items: latestItems, toggleSelectItem } = storeApi.getState();
         latestItems.forEach((item) => {
           if (item.selected && invalidIds.includes(item.productId)) {
             toggleSelectItem(item.productId);
@@ -58,7 +75,7 @@ export default function CartDrawer() {
 
     return () => unsub();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, items.length]);
+  }, [isOpen, items.length, isWholesale]);
 
   if (!mounted) return null;
 
@@ -112,13 +129,29 @@ export default function CartDrawer() {
                   <input
                     type="checkbox"
                     checked={allSelected}
-                    onChange={(e) => useCartStore.getState().selectAll(e.target.checked)}
+                    onChange={(e) => {
+                      const storeApi = isWholesale ? useWholesaleCartStore : useCartStore;
+                      const checked = e.target.checked;
+                      storeApi.getState().selectAll(checked);
+                      if (checked && invalidProductIds.length > 0) {
+                        const { items: latestItems, toggleSelectItem } = storeApi.getState();
+                        latestItems.forEach((item) => {
+                          if (item.selected && invalidProductIds.includes(item.productId)) {
+                            toggleSelectItem(item.productId);
+                          }
+                        });
+                      }
+                    }}
                     className="w-5 h-5 rounded accent-mint cursor-pointer"
                   />
                   <span className="text-sm font-medium">Chọn tất cả</span>
                 </label>
                 <button
-                  onClick={() => useCartStore.getState().clearCart()}
+                  onClick={() =>
+                    (isWholesale ? useWholesaleCartStore : useCartStore)
+                      .getState()
+                      .clearCart()
+                  }
                   className="text-xs text-red-500 hover:text-red-600 font-medium"
                 >
                   Xóa tất cả
@@ -142,6 +175,7 @@ export default function CartDrawer() {
                         key={item.productId} 
                         item={item} 
                         isInvalid={invalidProductIds.includes(item.productId)}
+                        mode={mode}
                       />
                     ))}
                   </AnimatePresence>
@@ -177,18 +211,18 @@ export default function CartDrawer() {
                   </button>
                 ) : (
                   <Link
-                    href="/checkout"
+                    href={isWholesale ? "/ban-si/checkout" : "/checkout"}
                     onClick={(e) => {
-                      if (selectedCount === 0) e.preventDefault();
+                      if (isValidating || selectedCount === 0) e.preventDefault();
                       else closeCart();
                     }}
                     className={`block w-full py-3 text-center rounded-xl font-bold transition-colors ${
-                      selectedCount > 0
+                      !isValidating && selectedCount > 0
                         ? "bg-mint hover:bg-mint-dark text-white"
                         : "bg-gray-200 text-gray-500 cursor-not-allowed"
                     }`}
                   >
-                    Đặt hàng ({selectedCount} món)
+                    {isValidating ? "Đang kiểm tra giỏ hàng..." : `Đặt hàng (${selectedCount} món)`}
                   </Link>
                 )}
               </div>

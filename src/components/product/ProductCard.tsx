@@ -2,18 +2,27 @@ import { memo, useState } from "react";
 import Image from "next/image";
 import { motion } from "framer-motion";
 import { useCartStore } from "@/stores/cartStore";
+import { useWholesaleCartStore } from "@/stores/wholesaleCartStore";
 import { showToast } from "@/components/ui/Toast";
 import { formatPrice } from "@/data/mockProducts";
-import type { Product } from "@/types";
+import { getWholesalePrice, type Product } from "@/types";
 import Modal from "@/components/ui/Modal";
 
 interface ProductCardProps {
   product: Product;
   index?: number;
+  mode?: "retail" | "wholesale";
 }
 
-const ProductCard = memo(function ProductCard({ product, index = 0 }: ProductCardProps) {
-  const addItem = useCartStore((s) => s.addItem);
+const ProductCard = memo(function ProductCard({
+  product,
+  index = 0,
+  mode = "retail",
+}: ProductCardProps) {
+  const retailAddItem = useCartStore((s) => s.addItem);
+  const wholesaleAddItem = useWholesaleCartStore((s) => s.addItem);
+  const addItem = mode === "wholesale" ? wholesaleAddItem : retailAddItem;
+  const displayPrice = mode === "wholesale" ? getWholesalePrice(product) : product.price;
   const [showDesc, setShowDesc] = useState(false);
   const [extraImages, setExtraImages] = useState<string[] | null>(
     product.descriptionImages ?? null
@@ -26,7 +35,7 @@ const ProductCard = memo(function ProductCard({ product, index = 0 }: ProductCar
     addItem({
       productId: product.id,
       name: product.name,
-      price: product.price,
+      price: displayPrice,
       quantity: 1,
       imageUrl: product.imageUrl,
     });
@@ -100,9 +109,9 @@ const ProductCard = memo(function ProductCard({ product, index = 0 }: ProductCar
             {/* Price */}
             <div className="flex items-baseline gap-1.5 mb-2.5">
               <span className="text-base font-bold text-teal-700">
-                {formatPrice(product.price)}
+                {formatPrice(displayPrice)}
               </span>
-              {product.isPromotion && product.promoPrice && (
+              {mode === "retail" && product.isPromotion && product.promoPrice && (
                 <span className="text-xs text-text-secondary line-through">
                   {formatPrice(product.promoPrice)}
                 </span>
@@ -145,7 +154,7 @@ const ProductCard = memo(function ProductCard({ product, index = 0 }: ProductCar
               )}
 
               <div className="flex items-center justify-between">
-                <span className="text-xl font-bold text-teal-700">{formatPrice(product.price)}</span>
+                <span className="text-xl font-bold text-teal-700">{formatPrice(displayPrice)}</span>
               </div>
 
               {product.description && (
